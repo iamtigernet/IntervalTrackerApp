@@ -76,23 +76,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val CartoVoyagerTileSource = object : OnlineTileSourceBase(
-    "CartoVoyager",
+private val EsriWorldStreetTileSource = object : OnlineTileSourceBase(
+    "EsriWorldStreet",
     0,
-    19,
+    18,
     256,
-    ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://c.basemaps.cartocdn.com/rastertiles/voyager/"
-    )
+    "",
+    arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/")
 ) {
     override fun getTileURLString(pMapTileIndex: Long): String {
         return baseUrl +
             MapTileIndex.getZoom(pMapTileIndex) + "/" +
-            MapTileIndex.getX(pMapTileIndex) + "/" +
-            MapTileIndex.getY(pMapTileIndex) + mImageFilenameEnding
+            MapTileIndex.getY(pMapTileIndex) + "/" +
+            MapTileIndex.getX(pMapTileIndex)
     }
 }
 
@@ -432,8 +428,9 @@ private fun TodayTrajectoryMap(
 
     val mapView = remember {
         MapView(context).apply {
-            setTileSource(CartoVoyagerTileSource)
+            setTileSource(EsriWorldStreetTileSource)
             setMultiTouchControls(true)
+            setBuiltInZoomControls(false)
             controller.setZoom(14.0)
             controller.setCenter(GeoPoint(39.9042, 116.4074))
         }

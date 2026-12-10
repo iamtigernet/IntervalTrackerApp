@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.intervaltracker.data.AppDatabase
 import com.example.intervaltracker.data.LocationPointEntity
 import com.example.intervaltracker.data.PreferencesManager
+import com.example.intervaltracker.service.AlarmScheduler
 import com.example.intervaltracker.service.LocationReminderService
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -53,18 +54,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateInterval(minutes: Int) {
-        prefsManager.setIntervalMinutes(minutes)
+        val safeMinutes = minutes.coerceIn(1, 1440)
+        prefsManager.setIntervalMinutes(safeMinutes)
         if (isTracking.value) {
-            LocationReminderService.start(getApplication(), minutes.coerceIn(1, 1440))
+            AlarmScheduler.scheduleNext(getApplication(), safeMinutes)
         }
     }
 
     fun startTracking() {
-        LocationReminderService.start(getApplication(), intervalMinutes.value)
+        prefsManager.setServiceRunning(true)
+        LocationReminderService.recordOnce(getApplication(), isInitial = true)
+        AlarmScheduler.scheduleNext(getApplication(), intervalMinutes.value)
     }
 
     fun stopTracking() {
-        LocationReminderService.stop(getApplication())
+        prefsManager.setServiceRunning(false)
+        AlarmScheduler.cancel(getApplication())
     }
 
     @SuppressLint("MissingPermission")
@@ -72,7 +77,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val loc = fusedLocationClient.getCurrentLocation(
-                    Priority.PRIORITY_HIGH_ACCURACY,
+                    Priority.PRIORITY_BALANCED_POWER_ACCURACY,
                     null
                 ).await() ?: fusedLocationClient.lastLocation.await()
 
