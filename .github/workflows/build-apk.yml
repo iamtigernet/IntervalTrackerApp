@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      drive_file_id:
+        description: '可选：填入新版 Google Drive 文件 ID 更新代码（留空则直接编译）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -16,16 +21,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Update project from Google Drive
+      - name: Update project from Google Drive if provided
+        if: ${{ inputs.drive_file_id != '' }}
         run: |
-          curl -fsSL "https://drive.google.com/uc?export=download&id=1Fw-5hU7cDqeHDn-HzXu_mcTWpeGZ6kuQ" -o app.zip
+          curl -fsSL "https://drive.google.com/uc?export=download&id=${{ inputs.drive_file_id }}" -o app.zip
           unzip -o app.zip
           cp -r IntervalTrackerApp/app IntervalTrackerApp/gradle IntervalTrackerApp/build.gradle.kts IntervalTrackerApp/settings.gradle.kts IntervalTrackerApp/gradle.properties IntervalTrackerApp/README.md .
           rm -rf IntervalTrackerApp app.zip
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet || git commit -m "Fix map tiles and redesign clean map UI"
+          git diff --cached --quiet || git commit -m "Update project from Google Drive"
           git push
 
       - name: Set up JDK 17
