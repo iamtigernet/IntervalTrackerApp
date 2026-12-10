@@ -1,0 +1,54 @@
+name: Build Android Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download and extract project from Google Drive
+        run: |
+          if [ ! -f "app/build.gradle.kts" ]; then
+            curl -fsSL "https://drive.google.com/uc?export=download&id=1AItdwYDZ4lIgyaVxd_Spr_kmECmxCCAM" -o app.zip
+            unzip -o app.zip
+            cp -r IntervalTrackerApp/app IntervalTrackerApp/gradle IntervalTrackerApp/build.gradle.kts IntervalTrackerApp/settings.gradle.kts IntervalTrackerApp/gradle.properties IntervalTrackerApp/README.md .
+            rm -rf IntervalTrackerApp app.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git diff --cached --quiet || git commit -m "Add IntervalTrackerApp source"
+            git push
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IntervalTracker-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
