@@ -8,6 +8,8 @@ class IntervalTrackerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         NotificationHelper.createNotificationChannels(this)
-        Configuration.getInstance().userAgentValue = packageName
+        val config = Configuration.getInstance()
+        config.load(this, getSharedPreferences("osmdroid_prefs", MODE_PRIVATE))
+        config.userAgentValue = "IntervalTracker/1.1 (Android; +https://github.com/iamtigernet/IntervalTrackerApp)"
     }
 }

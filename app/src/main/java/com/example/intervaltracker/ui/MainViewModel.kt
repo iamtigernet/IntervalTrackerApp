@@ -10,8 +10,10 @@ import com.example.intervaltracker.data.PreferencesManager
 import com.example.intervaltracker.service.LocationReminderService
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -26,10 +28,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val intervalMinutes: StateFlow<Int> = prefsManager.intervalMinutes
     val isTracking: StateFlow<Boolean> = prefsManager.isTracking
 
+    private val _currentCenter = MutableStateFlow<Pair<Double, Double>?>(null)
+    val currentCenter: StateFlow<Pair<Double, Double>?> = _currentCenter.asStateFlow()
+
     val todayPoints: StateFlow<List<LocationPointEntity>> = run {
         val (startMillis, endMillis) = todayRangeMillis()
         dao.observePointsForRange(startMillis, endMillis)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    @SuppressLint("MissingPermission")
+    fun refreshCurrentLocation() {
+        viewModelScope.launch {
+            try {
+                val loc = fusedLocationClient.lastLocation.await()
+                    ?: fusedLocationClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null).await()
+                if (loc != null) {
+                    _currentCenter.value = loc.latitude to loc.longitude
+                }
+            } catch (_: Exception) {
+                // Permission not granted yet
+            }
+        }
     }
 
     fun updateInterval(minutes: Int) {
@@ -57,6 +77,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ).await() ?: fusedLocationClient.lastLocation.await()
 
                 if (loc != null) {
+                    _currentCenter.value = loc.latitude to loc.longitude
                     dao.insertPoint(
                         LocationPointEntity(
                             latitude = loc.latitude,
