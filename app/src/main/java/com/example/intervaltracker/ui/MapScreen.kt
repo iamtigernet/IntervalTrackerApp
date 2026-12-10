@@ -34,6 +34,9 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -160,10 +163,20 @@ fun MapScreen(
     val isTracking by viewModel.isTracking.collectAsStateWithLifecycle()
     val mapSource by viewModel.mapSource.collectAsStateWithLifecycle()
     val currentCenter by viewModel.currentCenter.collectAsStateWithLifecycle()
+    val isLocating by viewModel.isLocating.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPointsSheet by remember { mutableStateOf(false) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+
+    LaunchedEffect(statusMessage) {
+        statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
 
     LaunchedEffect(hasLocationPermission) {
         if (hasLocationPermission) {
@@ -171,7 +184,7 @@ fun MapScreen(
         }
     }
 
-    Scaffold { paddingValues ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { paddingValues ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -271,7 +284,14 @@ fun MapScreen(
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.primary
                     ) {
-                        Icon(Icons.Default.AddLocationAlt, contentDescription = "立即记录")
+                        if (isLocating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(Icons.Default.AddLocationAlt, contentDescription = "立即记录")
+                        }
                     }
 
                     ExtendedFloatingActionButton(
@@ -523,7 +543,7 @@ private fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "归寂 v1.7",
+                text = "归寂 v1.8",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
             )

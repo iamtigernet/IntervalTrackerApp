@@ -11,6 +11,8 @@ import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -24,13 +26,14 @@ object LocationFetcher {
         val client = LocationServices.getFusedLocationProviderClient(appContext)
         val cts = CancellationTokenSource()
 
+        // 1. Try FusedLocationProviderClient with fresh 15s window and 6s timeout
         val fusedLoc = try {
             val request = CurrentLocationRequest.Builder()
                 .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-                .setMaxUpdateAgeMillis(0L)
-                .setDurationMillis(10_000L)
+                .setMaxUpdateAgeMillis(15_000L)
+                .setDurationMillis(6_000L)
                 .build()
-            withTimeoutOrNull(11_000L) {
+            withTimeoutOrNull(7_000L) {
                 client.getCurrentLocation(request, cts.token).await()
             }
         } catch (_: Exception) {
@@ -41,18 +44,17 @@ object LocationFetcher {
 
         if (fusedLoc != null) return fusedLoc
 
-        // Fallback to native Android LocationManager (useful on devices without GMS or indoors)
+        // 2. Fallback to native LocationManager listening to BOTH GPS and Network simultaneously
         val nativeLoc = withTimeoutOrNull(8_000L) {
             fetchFromLocationManager(appContext)
         }
         if (nativeLoc != null) return nativeLoc
 
-        // Last resort: only accept lastLocation if it is fresher than 60 seconds
+        // 3. Last resort: return latest known location from Fused or LocationManager
         return try {
-            val last = client.lastLocation.await()
-            if (last != null && (System.currentTimeMillis() - last.time) < 60_000L) last else null
+            client.lastLocation.await() ?: getBestLastKnown(appContext)
         } catch (_: Exception) {
-            null
+            getBestLastKnown(appContext)
         }
     }
 
@@ -60,19 +62,27 @@ object LocationFetcher {
     private suspend fun fetchFromLocationManager(context: Context): Location? =
         suspendCancellableCoroutine { cont ->
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val provider = when {
-                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-                else -> {
-                    cont.resume(null)
-                    return@suspendCancellableCoroutine
-                }
+            val hasGps = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+            val hasNet = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+
+            if (!hasGps && !hasNet) {
+                cont.resume(null)
+                return@suspendCancellableCoroutine
             }
+
+            var bestNetworkLoc: Location? = null
+            var resumed = false
 
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
-                    lm.removeUpdates(this)
-                    if (cont.isActive) cont.resume(location)
+                    if (resumed) return
+                    if (location.provider == LocationManager.GPS_PROVIDER || location.accuracy <= 35f) {
+                        resumed = true
+                        runCatching { lm.removeUpdates(this) }
+                        if (cont.isActive) cont.resume(location)
+                    } else {
+                        bestNetworkLoc = location
+                    }
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -81,14 +91,41 @@ object LocationFetcher {
                 override fun onProviderDisabled(provider: String) = Unit
             }
 
-            try {
-                lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
-            } catch (_: Exception) {
-                if (cont.isActive) cont.resume(null)
+            if (hasGps) {
+                runCatching {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+                }
+            }
+            if (hasNet) {
+                runCatching {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+                }
+            }
+
+            // If GPS doesn't lock within 3.5s, return the network location if we got one
+            val fallbackJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                delay(3_500L)
+                if (!resumed && bestNetworkLoc != null) {
+                    resumed = true
+                    runCatching { lm.removeUpdates(listener) }
+                    if (cont.isActive) cont.resume(bestNetworkLoc)
+                }
             }
 
             cont.invokeOnCancellation {
+                fallbackJob.cancel()
                 runCatching { lm.removeUpdates(listener) }
             }
         }
+
+    @SuppressLint("MissingPermission")
+    private fun getBestLastKnown(context: Context): Location? {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val gps = runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+        val net = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+        return when {
+            gps != null && net != null -> if (gps.time >= net.time) gps else net
+            else -> gps ?: net
+        }
+    }
 }
