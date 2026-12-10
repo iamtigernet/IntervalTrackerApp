@@ -6,9 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.intervaltracker.data.AppDatabase
 import com.example.intervaltracker.data.LocationPointEntity
+import com.example.intervaltracker.data.MapSource
 import com.example.intervaltracker.data.PreferencesManager
 import com.example.intervaltracker.service.AlarmScheduler
 import com.example.intervaltracker.service.LocationReminderService
+import com.example.intervaltracker.util.LocationFetcher
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +30,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val intervalMinutes: StateFlow<Int> = prefsManager.intervalMinutes
     val isTracking: StateFlow<Boolean> = prefsManager.isTracking
+    val mapSource: StateFlow<MapSource> = prefsManager.mapSource
 
     private val _currentCenter = MutableStateFlow<Pair<Double, Double>?>(null)
     val currentCenter: StateFlow<Pair<Double, Double>?> = _currentCenter.asStateFlow()
@@ -61,6 +64,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateMapSource(source: MapSource) {
+        prefsManager.setMapSource(source)
+    }
+
     fun startTracking() {
         prefsManager.setServiceRunning(true)
         LocationReminderService.recordOnce(getApplication(), isInitial = true)
@@ -72,29 +79,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AlarmScheduler.cancel(getApplication())
     }
 
-    @SuppressLint("MissingPermission")
     fun recordNow() {
         viewModelScope.launch {
-            try {
-                val loc = fusedLocationClient.getCurrentLocation(
-                    Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                    null
-                ).await() ?: fusedLocationClient.lastLocation.await()
-
-                if (loc != null) {
-                    _currentCenter.value = loc.latitude to loc.longitude
-                    dao.insertPoint(
-                        LocationPointEntity(
-                            latitude = loc.latitude,
-                            longitude = loc.longitude,
-                            accuracy = loc.accuracy,
-                            timestamp = System.currentTimeMillis(),
-                            isManual = true
-                        )
+            val loc = LocationFetcher.fetchFreshLocation(getApplication())
+            if (loc != null) {
+                _currentCenter.value = loc.latitude to loc.longitude
+                dao.insertPoint(
+                    LocationPointEntity(
+                        latitude = loc.latitude,
+                        longitude = loc.longitude,
+                        accuracy = loc.accuracy,
+                        timestamp = System.currentTimeMillis(),
+                        isManual = true
                     )
-                }
-            } catch (_: Exception) {
-                // Ignore if permission was revoked
+                )
             }
         }
     }
