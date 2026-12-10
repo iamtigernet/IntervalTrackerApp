@@ -6,7 +6,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.intervaltracker.data.AppDatabase
 import com.example.intervaltracker.data.LocationPointEntity
-import com.example.intervaltracker.data.MapSource
 import com.example.intervaltracker.data.PreferencesManager
 import com.example.intervaltracker.service.AlarmScheduler
 import com.example.intervaltracker.service.LocationReminderService
@@ -29,7 +28,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val intervalMinutes: StateFlow<Int> = prefsManager.intervalMinutes
     val isTracking: StateFlow<Boolean> = prefsManager.isTracking
-    val mapSource: StateFlow<MapSource> = prefsManager.mapSource
 
     private val _currentCenter = MutableStateFlow<Pair<Double, Double>?>(null)
     val currentCenter: StateFlow<Pair<Double, Double>?> = _currentCenter.asStateFlow()
@@ -61,10 +59,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isTracking.value) {
             AlarmScheduler.scheduleNext(getApplication(), safeMinutes)
         }
-    }
-
-    fun updateMapSource(source: MapSource) {
-        prefsManager.setMapSource(source)
     }
 
     fun startTracking() {
