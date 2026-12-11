@@ -12,9 +12,8 @@ android {
         applicationId = "com.example.intervaltracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.8"
-        base.archivesName.set("Guiji-v$versionName")
+        versionCode = 1
+        versionName = "1.0"
 
         vectorDrawables {
             useSupportLibrary = true

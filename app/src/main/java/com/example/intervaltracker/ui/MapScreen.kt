@@ -1,8 +1,6 @@
 package com.example.intervaltracker.ui
 
-import android.content.Intent
 import android.graphics.Color as AndroidColor
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,16 +25,13 @@ import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -71,8 +66,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.intervaltracker.data.LocationPointEntity
-import com.example.intervaltracker.data.MapSource
-import com.example.intervaltracker.util.CoordTransform
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -82,42 +75,6 @@ import org.osmdroid.views.overlay.Polyline
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val AmapStreetTileSource = object : OnlineTileSourceBase(
-    "AmapStreet",
-    3,
-    18,
-    256,
-    ".png",
-    arrayOf(
-        "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8",
-        "https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8",
-        "https://webrd03.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8",
-        "https://webrd04.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8"
-    )
-) {
-    override fun getTileURLString(pMapTileIndex: Long): String {
-        return "$baseUrl&x=${MapTileIndex.getX(pMapTileIndex)}&y=${MapTileIndex.getY(pMapTileIndex)}&z=${MapTileIndex.getZoom(pMapTileIndex)}"
-    }
-}
-
-private val AmapSatTileSource = object : OnlineTileSourceBase(
-    "AmapSat",
-    3,
-    18,
-    256,
-    ".png",
-    arrayOf(
-        "https://webst01.is.autonavi.com/appmaptile?style=6",
-        "https://webst02.is.autonavi.com/appmaptile?style=6",
-        "https://webst03.is.autonavi.com/appmaptile?style=6",
-        "https://webst04.is.autonavi.com/appmaptile?style=6"
-    )
-) {
-    override fun getTileURLString(pMapTileIndex: Long): String {
-        return "$baseUrl&x=${MapTileIndex.getX(pMapTileIndex)}&y=${MapTileIndex.getY(pMapTileIndex)}&z=${MapTileIndex.getZoom(pMapTileIndex)}"
-    }
-}
 
 private val EsriWorldStreetTileSource = object : OnlineTileSourceBase(
     "EsriWorldStreet",
@@ -135,48 +92,21 @@ private val EsriWorldStreetTileSource = object : OnlineTileSourceBase(
     }
 }
 
-private fun MapSource.toTileSource(): OnlineTileSourceBase = when (this) {
-    MapSource.AMAP -> AmapStreetTileSource
-    MapSource.AMAP_SAT -> AmapSatTileSource
-    MapSource.ESRI -> EsriWorldStreetTileSource
-}
-
-private fun toDisplayGeoPoint(lat: Double, lon: Double, mapSource: MapSource): GeoPoint {
-    return if (mapSource.usesGcj02) {
-        val (gLat, gLon) = CoordTransform.wgs84ToGcj02(lat, lon)
-        GeoPoint(gLat, gLon)
-    } else {
-        GeoPoint(lat, lon)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MapScreen(
     viewModel: MainViewModel,
     hasLocationPermission: Boolean,
     onRequestPermission: () -> Unit
 ) {
-    val context = LocalContext.current
     val todayPoints by viewModel.todayPoints.collectAsStateWithLifecycle()
     val intervalMinutes by viewModel.intervalMinutes.collectAsStateWithLifecycle()
     val isTracking by viewModel.isTracking.collectAsStateWithLifecycle()
-    val mapSource by viewModel.mapSource.collectAsStateWithLifecycle()
     val currentCenter by viewModel.currentCenter.collectAsStateWithLifecycle()
-    val isLocating by viewModel.isLocating.collectAsStateWithLifecycle()
-    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPointsSheet by remember { mutableStateOf(false) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
-
-    LaunchedEffect(statusMessage) {
-        statusMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearStatusMessage()
-        }
-    }
 
     LaunchedEffect(hasLocationPermission) {
         if (hasLocationPermission) {
@@ -184,20 +114,20 @@ fun MapScreen(
         }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { paddingValues ->
+    Scaffold { paddingValues ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            // 全屏地图主界面
             TodayTrajectoryMap(
                 points = todayPoints,
-                mapSource = mapSource,
                 fallbackCenter = currentCenter,
                 onMapReady = { mapViewRef = it }
             )
 
-            // 顶部精简状态栏
+            // 顶部精简状态栏（不遮挡主体地图）
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,13 +174,13 @@ fun MapScreen(
                             Icon(Icons.Default.List, contentDescription = "今日时间点")
                         }
                         IconButton(onClick = { showSettingsSheet = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "设置")
+                            Icon(Icons.Default.Settings, contentDescription = "定时设置")
                         }
                     }
                 }
             }
 
-            // 右下角悬浮按钮组
+            // 右下角整齐排布的悬浮工具栏（绝不重叠遮挡）
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -261,10 +191,8 @@ fun MapScreen(
                 SmallFloatingActionButton(
                     onClick = {
                         val target = todayPoints.lastOrNull()?.let {
-                            toDisplayGeoPoint(it.latitude, it.longitude, mapSource)
-                        } ?: currentCenter?.let {
-                            toDisplayGeoPoint(it.first, it.second, mapSource)
-                        }
+                            GeoPoint(it.latitude, it.longitude)
+                        } ?: currentCenter?.let { GeoPoint(it.first, it.second) }
                         if (target != null) {
                             mapViewRef?.controller?.animateTo(target)
                             mapViewRef?.controller?.setZoom(16.0)
@@ -284,14 +212,7 @@ fun MapScreen(
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.primary
                     ) {
-                        if (isLocating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Default.AddLocationAlt, contentDescription = "立即记录")
-                        }
+                        Icon(Icons.Default.AddLocationAlt, contentDescription = "立即记录")
                     }
 
                     ExtendedFloatingActionButton(
@@ -329,17 +250,13 @@ fun MapScreen(
         }
     }
 
+    // 设置弹窗：按需打开，设置完成立即收起，不遮挡主界面
     if (showSettingsSheet) {
         SettingsBottomSheet(
             currentMinutes = intervalMinutes,
-            currentMapSource = mapSource,
             hasPoints = todayPoints.isNotEmpty(),
-            onSelectInterval = { newMinutes ->
+            onSelectAndClose = { newMinutes ->
                 viewModel.updateInterval(newMinutes)
-                showSettingsSheet = false
-            },
-            onSelectMapSource = { newSource ->
-                viewModel.updateMapSource(newSource)
                 showSettingsSheet = false
             },
             onClearToday = {
@@ -384,50 +301,28 @@ fun MapScreen(
                                     .padding(vertical = 4.dp),
                                 onClick = {
                                     mapViewRef?.controller?.animateTo(
-                                        toDisplayGeoPoint(point.latitude, point.longitude, mapSource)
+                                        GeoPoint(point.latitude, point.longitude)
                                     )
                                     mapViewRef?.controller?.setZoom(17.0)
                                     showPointsSheet = false
                                 }
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "#${index + 1} · $timeStr ($tag)",
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = String.format(
-                                                Locale.US,
-                                                "%.5f, %.5f · 精度 %.0fm",
-                                                point.latitude,
-                                                point.longitude,
-                                                point.accuracy
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val uri = Uri.parse(
-                                                "geo:${point.latitude},${point.longitude}?q=${point.latitude},${point.longitude}(${Uri.encode(timeStr)})"
-                                            )
-                                            val intent = Intent(Intent.ACTION_VIEW, uri)
-                                            runCatching { context.startActivity(intent) }
-                                        }
-                                    ) {
-                                        Icon(
-                                            Icons.Default.OpenInNew,
-                                            contentDescription = "用本机地图打开"
-                                        )
-                                    }
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "#${index + 1} · $timeStr ($tag)",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "纬度 %.5f, 经度 %.5f · 精度 %.0fm",
+                                            point.latitude,
+                                            point.longitude,
+                                            point.accuracy
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
                                 }
                             }
                         }
@@ -443,10 +338,8 @@ fun MapScreen(
 @Composable
 private fun SettingsBottomSheet(
     currentMinutes: Int,
-    currentMapSource: MapSource,
     hasPoints: Boolean,
-    onSelectInterval: (Int) -> Unit,
-    onSelectMapSource: (MapSource) -> Unit,
+    onSelectAndClose: (Int) -> Unit,
     onClearToday: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -464,7 +357,7 @@ private fun SettingsBottomSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -473,13 +366,13 @@ private fun SettingsBottomSheet(
                 presets.forEach { min ->
                     FilterChip(
                         selected = currentMinutes == min,
-                        onClick = { onSelectInterval(min) },
+                        onClick = { onSelectAndClose(min) },
                         label = { Text("${min} 分钟") }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -497,32 +390,10 @@ private fun SettingsBottomSheet(
                 Button(
                     onClick = {
                         val value = customText.toIntOrNull()?.coerceIn(1, 1440) ?: currentMinutes
-                        onSelectInterval(value)
+                        onSelectAndClose(value)
                     }
                 ) {
                     Text("确定")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = "地图数据源",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MapSource.entries.forEach { source ->
-                    FilterChip(
-                        selected = currentMapSource == source,
-                        onClick = { onSelectMapSource(source) },
-                        label = { Text(source.label) }
-                    )
                 }
             }
 
@@ -541,13 +412,7 @@ private fun SettingsBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "归寂 v1.8",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
-            )
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
@@ -555,21 +420,19 @@ private fun SettingsBottomSheet(
 @Composable
 private fun TodayTrajectoryMap(
     points: List<LocationPointEntity>,
-    mapSource: MapSource,
     fallbackCenter: Pair<Double, Double>?,
     onMapReady: (MapView) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var appliedSource by remember { mutableStateOf<MapSource?>(null) }
 
     val mapView = remember {
         MapView(context).apply {
-            setTileSource(mapSource.toTileSource())
+            setTileSource(EsriWorldStreetTileSource)
             setMultiTouchControls(true)
             setBuiltInZoomControls(false)
-            controller.setZoom(15.0)
-            controller.setCenter(toDisplayGeoPoint(39.9042, 116.4074, mapSource))
+            controller.setZoom(14.0)
+            controller.setCenter(GeoPoint(39.9042, 116.4074))
         }
     }
 
@@ -593,17 +456,10 @@ private fun TodayTrajectoryMap(
         factory = { mapView },
         modifier = Modifier.fillMaxSize(),
         update = { map ->
-            if (appliedSource != mapSource) {
-                map.setTileSource(mapSource.toTileSource())
-                appliedSource = mapSource
-            }
-
             map.overlays.clear()
 
             if (points.isNotEmpty()) {
-                val geoPoints = points.map {
-                    toDisplayGeoPoint(it.latitude, it.longitude, mapSource)
-                }
+                val geoPoints = points.map { GeoPoint(it.latitude, it.longitude) }
 
                 if (geoPoints.size >= 2) {
                     val polyline = Polyline().apply {
@@ -616,7 +472,7 @@ private fun TodayTrajectoryMap(
 
                 points.forEachIndexed { index, point ->
                     val marker = Marker(map).apply {
-                        position = geoPoints[index]
+                        position = GeoPoint(point.latitude, point.longitude)
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                         title = "#${index + 1} · ${formatTime(point.timestamp)}"
                         snippet = String.format(
@@ -636,9 +492,7 @@ private fun TodayTrajectoryMap(
                     map.controller.setZoom(15.0)
                 }
             } else if (fallbackCenter != null) {
-                map.controller.setCenter(
-                    toDisplayGeoPoint(fallbackCenter.first, fallbackCenter.second, mapSource)
-                )
+                map.controller.setCenter(GeoPoint(fallbackCenter.first, fallbackCenter.second))
             }
             map.invalidate()
         }

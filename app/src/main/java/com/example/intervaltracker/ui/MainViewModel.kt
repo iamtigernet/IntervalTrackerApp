@@ -6,11 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.intervaltracker.data.AppDatabase
 import com.example.intervaltracker.data.LocationPointEntity
-import com.example.intervaltracker.data.MapSource
 import com.example.intervaltracker.data.PreferencesManager
 import com.example.intervaltracker.service.AlarmScheduler
 import com.example.intervaltracker.service.LocationReminderService
-import com.example.intervaltracker.util.LocationFetcher
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,20 +28,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val intervalMinutes: StateFlow<Int> = prefsManager.intervalMinutes
     val isTracking: StateFlow<Boolean> = prefsManager.isTracking
-    val mapSource: StateFlow<MapSource> = prefsManager.mapSource
 
     private val _currentCenter = MutableStateFlow<Pair<Double, Double>?>(null)
     val currentCenter: StateFlow<Pair<Double, Double>?> = _currentCenter.asStateFlow()
-
-    private val _isLocating = MutableStateFlow(false)
-    val isLocating: StateFlow<Boolean> = _isLocating.asStateFlow()
-
-    private val _statusMessage = MutableStateFlow<String?>(null)
-    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
-
-    fun clearStatusMessage() {
-        _statusMessage.value = null
-    }
 
     val todayPoints: StateFlow<List<LocationPointEntity>> = run {
         val (startMillis, endMillis) = todayRangeMillis()
@@ -74,10 +61,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateMapSource(source: MapSource) {
-        prefsManager.setMapSource(source)
-    }
-
     fun startTracking() {
         prefsManager.setServiceRunning(true)
         LocationReminderService.recordOnce(getApplication(), isInitial = true)
@@ -89,12 +72,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AlarmScheduler.cancel(getApplication())
     }
 
+    @SuppressLint("MissingPermission")
     fun recordNow() {
-        if (_isLocating.value) return
         viewModelScope.launch {
-            _isLocating.value = true
             try {
-                val loc = LocationFetcher.fetchFreshLocation(getApplication())
+                val loc = fusedLocationClient.getCurrentLocation(
+                    Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    null
+                ).await() ?: fusedLocationClient.lastLocation.await()
+
                 if (loc != null) {
                     _currentCenter.value = loc.latitude to loc.longitude
                     dao.insertPoint(
@@ -106,12 +92,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isManual = true
                         )
                     )
-                    _statusMessage.value = "已记录当前位置 (精度 ${loc.accuracy.toInt()}m)"
-                } else {
-                    _statusMessage.value = "未能获取到定位，请检查手机定位开关"
                 }
-            } finally {
-                _isLocating.value = false
+            } catch (_: Exception) {
+                // Ignore if permission was revoked
             }
         }
     }
