@@ -206,12 +206,23 @@ fun MapScreen(
                 onMapReady = { mapViewRef = it }
             )
 
-            // 顶部精简状态栏
-            Surface(
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val missingKeepAlive = !pm.isIgnoringBatteryOptimizations(context.packageName) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms())
+
+            // 顶部精简状态栏 + 权限缺失提醒条
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp)
                     .align(Alignment.TopCenter),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 shadowElevation = 4.dp
@@ -261,6 +272,23 @@ fun MapScreen(
                         }
                     }
                 }
+            }
+            if (missingKeepAlive) {
+                Surface(
+                    onClick = { showSettingsSheet = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFFF3CD).copy(alpha = 0.95f),
+                    shadowElevation = 2.dp
+                ) {
+                    Text(
+                        text = "后台保活权限未齐全（点击前往设置开启防冻结）",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF664D03),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
             }
 
             // 右下角悬浮按钮组
@@ -560,7 +588,7 @@ private fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "归寂 v2.3",
+                text = "归寂 v2.4",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
             )
