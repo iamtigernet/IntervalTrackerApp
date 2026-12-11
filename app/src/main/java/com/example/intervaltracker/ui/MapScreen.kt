@@ -560,7 +560,7 @@ private fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "归寂 v2.0",
+                text = "归寂 v2.1",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
             )

@@ -13,8 +13,11 @@ import com.example.intervaltracker.util.LocationFetcher
 import com.example.intervaltracker.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,6 +27,10 @@ class LocationReminderService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var prefsManager: PreferencesManager
+    private var watchdogJob: Job? = null
+
+    @Volatile
+    private var nextTriggerMillis: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -38,19 +45,13 @@ class LocationReminderService : Service() {
             }
 
             ACTION_TRIGGER_REMINDER -> {
-                val intervalMinutes = prefsManager.getSavedIntervalMinutes()
-                val nextTrigger = AlarmScheduler.scheduleNext(this, intervalMinutes)
-                TrackerState.update(alive = true, nextTriggerMillis = nextTrigger)
-                ensureForeground(intervalMinutes, nextTrigger)
-                triggerLocationAndNotify(isInitial = false)
+                checkAndTriggerIfDue(force = true)
             }
 
             ACTION_UPDATE_INTERVAL -> {
-                val intervalMinutes = prefsManager.getSavedIntervalMinutes()
                 if (prefsManager.isServiceRunning()) {
-                    val nextTrigger = AlarmScheduler.scheduleNext(this, intervalMinutes)
-                    TrackerState.update(alive = true, nextTriggerMillis = nextTrigger)
-                    ensureForeground(intervalMinutes, nextTrigger)
+                    rescheduleNext()
+                    startWatchdog()
                 }
             }
 
@@ -63,9 +64,8 @@ class LocationReminderService : Service() {
                 prefsManager.setIntervalMinutes(intervalMinutes)
                 prefsManager.setServiceRunning(true)
 
-                val nextTrigger = AlarmScheduler.scheduleNext(this, intervalMinutes)
-                TrackerState.update(alive = true, nextTriggerMillis = nextTrigger)
-                ensureForeground(intervalMinutes, nextTrigger)
+                rescheduleNext()
+                startWatchdog()
 
                 if (intent?.action == ACTION_START) {
                     triggerLocationAndNotify(isInitial = true)
@@ -73,6 +73,40 @@ class LocationReminderService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun startWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = serviceScope.launch {
+            while (isActive) {
+                delay(15_000L)
+                if (prefsManager.isServiceRunning() && nextTriggerMillis > 0L) {
+                    if (System.currentTimeMillis() >= nextTriggerMillis) {
+                        checkAndTriggerIfDue(force = false)
+                    }
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun checkAndTriggerIfDue(force: Boolean) {
+        if (!prefsManager.isServiceRunning()) return
+        val now = System.currentTimeMillis()
+        // Prevent double-firing if both AlarmReceiver and watchdog fire within 10 seconds
+        if (!force && now < nextTriggerMillis) return
+        if (force && nextTriggerMillis > 0L && (now + 10_000L) < nextTriggerMillis) return
+
+        rescheduleNext()
+        triggerLocationAndNotify(isInitial = false)
+    }
+
+    private fun rescheduleNext() {
+        val intervalMinutes = prefsManager.getSavedIntervalMinutes()
+        val next = AlarmScheduler.scheduleNext(this, intervalMinutes)
+        nextTriggerMillis = next
+        TrackerState.update(alive = true, nextTriggerMillis = next)
+        ensureForeground(intervalMinutes, next)
     }
 
     private fun ensureForeground(intervalMinutes: Int, nextTriggerMillis: Long?) {
@@ -138,14 +172,17 @@ class LocationReminderService : Service() {
     }
 
     private fun stopTracking() {
+        watchdogJob?.cancel()
         AlarmScheduler.cancel(this)
         prefsManager.setServiceRunning(false)
+        nextTriggerMillis = 0L
         TrackerState.update(alive = false, nextTriggerMillis = null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        watchdogJob?.cancel()
         TrackerState.update(alive = false, nextTriggerMillis = null)
         serviceScope.cancel()
         super.onDestroy()
