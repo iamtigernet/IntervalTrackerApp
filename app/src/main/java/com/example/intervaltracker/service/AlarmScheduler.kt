@@ -9,7 +9,7 @@ import android.os.Build
 object AlarmScheduler {
     private const val REQUEST_CODE = 3001
 
-    fun scheduleNext(context: Context, intervalMinutes: Int) {
+    fun scheduleNext(context: Context, intervalMinutes: Int): Long {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val triggerAtMillis = System.currentTimeMillis() + intervalMinutes.coerceAtLeast(1) * 60_000L
         val pendingIntent = buildPendingIntent(context)
@@ -19,6 +19,7 @@ object AlarmScheduler {
         } else {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
         }
+        return triggerAtMillis
     }
 
     fun cancel(context: Context) {
