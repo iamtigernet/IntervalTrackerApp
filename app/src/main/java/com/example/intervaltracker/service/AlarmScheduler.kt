@@ -35,8 +35,10 @@ object AlarmScheduler {
     }
 
     private fun buildPendingIntent(context: Context): PendingIntent {
-        val intent = Intent(context, AlarmReceiver::class.java)
-        return PendingIntent.getBroadcast(
+        val intent = Intent(context, LocationReminderService::class.java).apply {
+            action = LocationReminderService.ACTION_TRIGGER_REMINDER
+        }
+        return PendingIntent.getForegroundService(
             context,
             REQUEST_CODE,
             intent,

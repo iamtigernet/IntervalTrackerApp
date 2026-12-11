@@ -1,16 +1,24 @@
 package com.example.intervaltracker.service
 
+import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import com.example.intervaltracker.data.AppDatabase
 import com.example.intervaltracker.data.LocationPointEntity
 import com.example.intervaltracker.data.PreferencesManager
 import com.example.intervaltracker.util.LocationFetcher
 import com.example.intervaltracker.util.NotificationHelper
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +35,13 @@ class LocationReminderService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var prefsManager: PreferencesManager
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
     private var watchdogJob: Job? = null
+    private var passiveKeepAliveRegistered = false
+
+    private val passiveCallback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) = Unit
+    }
 
     @Volatile
     private var nextTriggerMillis: Long = 0L
@@ -35,6 +49,7 @@ class LocationReminderService : Service() {
     override fun onCreate() {
         super.onCreate()
         prefsManager = PreferencesManager(this)
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -52,6 +67,7 @@ class LocationReminderService : Service() {
                 if (prefsManager.isServiceRunning()) {
                     rescheduleNext()
                     startWatchdog()
+                    registerPassiveLocationKeepAlive()
                 }
             }
 
@@ -66,6 +82,7 @@ class LocationReminderService : Service() {
 
                 rescheduleNext()
                 startWatchdog()
+                registerPassiveLocationKeepAlive()
 
                 if (intent?.action == ACTION_START) {
                     triggerLocationAndNotify(isInitial = true)
@@ -73,6 +90,26 @@ class LocationReminderService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerPassiveLocationKeepAlive() {
+        if (passiveKeepAliveRegistered) return
+        runCatching {
+            val req = LocationRequest.Builder(Priority.PRIORITY_PASSIVE, 60_000L)
+                .setMinUpdateIntervalMillis(60_000L)
+                .build()
+            fusedLocationClient.requestLocationUpdates(req, passiveCallback, Looper.getMainLooper())
+            passiveKeepAliveRegistered = true
+        }
+    }
+
+    private fun unregisterPassiveLocationKeepAlive() {
+        if (!passiveKeepAliveRegistered) return
+        runCatching {
+            fusedLocationClient.removeLocationUpdates(passiveCallback)
+        }
+        passiveKeepAliveRegistered = false
     }
 
     private fun startWatchdog() {
@@ -93,7 +130,6 @@ class LocationReminderService : Service() {
     private fun checkAndTriggerIfDue(force: Boolean) {
         if (!prefsManager.isServiceRunning()) return
         val now = System.currentTimeMillis()
-        // Prevent double-firing if both AlarmReceiver and watchdog fire within 10 seconds
         if (!force && now < nextTriggerMillis) return
         if (force && nextTriggerMillis > 0L && (now + 10_000L) < nextTriggerMillis) return
 
@@ -173,6 +209,7 @@ class LocationReminderService : Service() {
 
     private fun stopTracking() {
         watchdogJob?.cancel()
+        unregisterPassiveLocationKeepAlive()
         AlarmScheduler.cancel(this)
         prefsManager.setServiceRunning(false)
         nextTriggerMillis = 0L
@@ -183,6 +220,7 @@ class LocationReminderService : Service() {
 
     override fun onDestroy() {
         watchdogJob?.cancel()
+        unregisterPassiveLocationKeepAlive()
         TrackerState.update(alive = false, nextTriggerMillis = null)
         serviceScope.cancel()
         super.onDestroy()
