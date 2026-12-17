@@ -105,9 +105,9 @@ object ReminderEngine {
         val appCtx = context.applicationContext
         val prefs = PreferencesManager(appCtx)
 
-        val shouldTrigger: Boolean
-        val interval: Int
-        val next: Long
+        var shouldTrigger = false
+        var interval = 15
+        var next = 0L
 
         synchronized(lock) {
             if (!prefs.isServiceRunning()) {
