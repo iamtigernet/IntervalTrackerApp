@@ -7,7 +7,7 @@ import com.example.intervaltracker.data.AppDatabase
 import com.example.intervaltracker.data.LocationPointEntity
 import com.example.intervaltracker.data.MapSource
 import com.example.intervaltracker.data.PreferencesManager
-import com.example.intervaltracker.service.LocationReminderService
+import com.example.intervaltracker.service.ReminderEngine
 import com.example.intervaltracker.service.TrackerState
 import com.example.intervaltracker.util.LocationFetcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +47,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = null
     }
 
+    fun showMessage(msg: String) {
+        _statusMessage.value = msg
+    }
+
     fun refreshCurrentLocation() {
         viewModelScope.launch {
             val loc = LocationFetcher.fetchFreshLocation(getApplication())
@@ -58,10 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateInterval(minutes: Int) {
         val safeMinutes = minutes.coerceIn(1, 1440)
-        prefsManager.setIntervalMinutes(safeMinutes)
-        if (isTracking.value) {
-            LocationReminderService.updateInterval(getApplication())
-        }
+        ReminderEngine.updateInterval(getApplication(), safeMinutes)
     }
 
     fun updateMapSource(source: MapSource) {
@@ -69,11 +70,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startTracking() {
-        LocationReminderService.start(getApplication(), intervalMinutes.value)
+        ReminderEngine.startTracking(getApplication(), intervalMinutes.value)
     }
 
     fun stopTracking() {
-        LocationReminderService.stop(getApplication())
+        ReminderEngine.stopTracking(getApplication())
+    }
+
+    fun scheduleTestIn10Seconds() {
+        ReminderEngine.scheduleTestIn10Seconds(getApplication())
+        _statusMessage.value = "已预约 10 秒后测试提醒，请立即锁屏验证"
+    }
+
+    fun getDiagnosticLogs(): String = prefsManager.getLogs()
+
+    fun clearDiagnosticLogs() {
+        prefsManager.clearLogs()
+        _statusMessage.value = "诊断日志已清空"
     }
 
     fun recordNow() {

@@ -1,5 +1,7 @@
 package com.example.intervaltracker.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.Manifest
 import android.app.AlarmManager
@@ -29,7 +31,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -39,7 +43,10 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.intervaltracker.data.LocationPointEntity
 import com.example.intervaltracker.data.MapSource
 import com.example.intervaltracker.util.CoordTransform
+import com.example.intervaltracker.util.KeepAliveHelper
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -206,12 +214,8 @@ fun MapScreen(
                 onMapReady = { mapViewRef = it }
             )
 
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val missingKeepAlive = !pm.isIgnoringBatteryOptimizations(context.packageName) ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms())
+            val keepAliveStatus = KeepAliveHelper.inspect(context)
+            val missingKeepAlive = !keepAliveStatus.allCoreReady || keepAliveStatus.alarmVolume == 0
 
             // 顶部精简状态栏 + 权限缺失提醒条
             Column(
@@ -281,7 +285,7 @@ fun MapScreen(
                     shadowElevation = 2.dp
                 ) {
                     Text(
-                        text = "后台保活权限未齐全（点击前往设置开启防冻结）",
+                        text = if (keepAliveStatus.alarmVolume == 0) "⚠ 闹钟音量为 0 或保活权限未齐全（点击前往设置）" else "后台保活权限未齐全（点击前往设置开启防冻结）",
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF664D03),
@@ -387,6 +391,13 @@ fun MapScreen(
                 viewModel.clearTodayPoints()
                 showSettingsSheet = false
             },
+            onTestIn10s = {
+                viewModel.scheduleTestIn10Seconds()
+                showSettingsSheet = false
+            },
+            getLogs = { viewModel.getDiagnosticLogs() },
+            onClearLogs = { viewModel.clearDiagnosticLogs() },
+            onNotifyMessage = { viewModel.showMessage(it) },
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -489,6 +500,10 @@ private fun SettingsBottomSheet(
     onSelectInterval: (Int) -> Unit,
     onSelectMapSource: (MapSource) -> Unit,
     onClearToday: () -> Unit,
+    onTestIn10s: () -> Unit,
+    getLogs: () -> String,
+    onClearLogs: () -> Unit,
+    onNotifyMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var customText by remember { mutableStateOf(currentMinutes.toString()) }
@@ -498,6 +513,7 @@ private fun SettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
             Text(
@@ -569,7 +585,12 @@ private fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            BackgroundKeepAliveSection()
+            BackgroundKeepAliveSection(
+                onTestIn10s = onTestIn10s,
+                getLogs = getLogs,
+                onClearLogs = onClearLogs,
+                onNotifyMessage = onNotifyMessage
+            )
 
             if (hasPoints) {
                 Spacer(modifier = Modifier.height(14.dp))
@@ -588,7 +609,7 @@ private fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "归寂 v2.5",
+                text = "归寂 v2.6 (Build 26)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
             )
@@ -696,80 +717,189 @@ private fun formatTime(timestamp: Long): String {
 
 
 @Composable
-private fun BackgroundKeepAliveSection() {
+private fun BackgroundKeepAliveSection(
+    onTestIn10s: () -> Unit,
+    getLogs: () -> String,
+    onClearLogs: () -> Unit,
+    onNotifyMessage: (String) -> Unit
+) {
     val context = LocalContext.current
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    val ignoringBattery = pm.isIgnoringBatteryOptimizations(context.packageName)
+    val status = KeepAliveHelper.inspect(context)
+    var showLogDialog by remember { mutableStateOf(false) }
 
-    val hasBgLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_BACKGROUND_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-    } else {
-        true
-    }
-
-    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val hasExactAlarm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        alarmManager.canScheduleExactAlarms()
-    } else {
-        true
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Text(
-            text = "后台常驻保活权限",
+            text = "保活权限清单与诊断",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
-        Spacer(modifier = Modifier.height(8.dp))
+
+        KeepAliveCheckRow(
+            ok = status.hasNotification,
+            label = "通知权限",
+            actionText = "去设置",
+            onAction = { KeepAliveHelper.openNotificationSettings(context) }
+        )
+        KeepAliveCheckRow(
+            ok = status.hasExactAlarm,
+            label = "精确闹钟 (双路唤醒基石)",
+            actionText = "去设置",
+            onAction = { KeepAliveHelper.openExactAlarmSettings(context) }
+        )
+        KeepAliveCheckRow(
+            ok = status.ignoringBattery,
+            label = "忽略电池优化",
+            actionText = "去设置",
+            onAction = { KeepAliveHelper.openBatteryOptimization(context) }
+        )
+        KeepAliveCheckRow(
+            ok = status.hasBackgroundLocation,
+            label = "后台定位 (始终允许)",
+            actionText = "去设置",
+            onAction = { KeepAliveHelper.openAppDetails(context) }
+        )
+        KeepAliveCheckRow(
+            ok = status.channelHighImportance,
+            label = "提醒通知渠道 (高优先级)",
+            actionText = "去设置",
+            onAction = { KeepAliveHelper.openReminderChannelSettings(context) }
+        )
+        if (Build.VERSION.SDK_INT >= 34) {
+            KeepAliveCheckRow(
+                ok = status.hasFullScreenIntent,
+                label = "锁屏全屏提醒权限",
+                actionText = "去设置",
+                onAction = { KeepAliveHelper.openFullScreenIntentSettings(context) }
+            )
+        }
+        KeepAliveCheckRow(
+            ok = status.alarmVolume > 0,
+            label = if (status.alarmVolume > 0) "闹钟音量正常 (${status.alarmVolume})" else "闹钟音量为 0（可能听不到提醒）",
+            actionText = "调音量",
+            onAction = { KeepAliveHelper.showAlarmVolumePanel(context) }
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        Text(
+            text = "👉 厂商白名单（无法自动检测，建议开启）",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.secondary
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { KeepAliveHelper.openOemAutoStart(context) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("自启动/后台", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { KeepAliveHelper.openVivoHighPower(context) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("允许高耗电", maxLines = 1)
+            }
+        }
+        Text(
+            text = "vivo/国产 ROM 建议：允许后台高耗电 + 允许自启动 + 后台弹出界面 + 最近任务锁定卡片。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        Button(
+            onClick = onTestIn10s,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("测试提醒（10 秒后触发，点完可锁屏）")
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
-                onClick = {
-                    val intent = Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                    runCatching { context.startActivity(intent) }
-                },
+                onClick = { showLogDialog = true },
                 modifier = Modifier.weight(1f)
             ) {
-                Text(if (ignoringBattery) "电池: 已无限制" else "关闭电池优化", maxLines = 1)
+                Text("查看诊断日志", maxLines = 1)
             }
-
             OutlinedButton(
                 onClick = {
-                    val intent = Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                    runCatching { context.startActivity(intent) }
+                    val header = "设备: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | 归寂 v2.6\n"
+                    val logs = getLogs().ifBlank { "暂无日志" }
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("GuijiLogs", header + logs))
+                    onNotifyMessage("已复制诊断日志到剪贴板")
                 },
                 modifier = Modifier.weight(1f)
             ) {
-                Text(if (hasBgLocation) "定位: 始终允许" else "允许后台定位", maxLines = 1)
+                Text("复制日志", maxLines = 1)
             }
         }
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasExactAlarm) {
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = {
-                    val intent = Intent(
-                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.parse("package:${context.packageName}")
+    if (showLogDialog) {
+        val logText = getLogs().ifBlank { "暂无运行日志，启动守护或点击 10 秒测试后会记录每一步状态。" }
+        AlertDialog(
+            onDismissRequest = { showLogDialog = false },
+            title = { Text("保活诊断日志（最近 120 条）") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .height(300.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = logText,
+                        style = MaterialTheme.typography.bodySmall
                     )
-                    runCatching { context.startActivity(intent) }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("授予精确闹钟权限（确保准时提醒）")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLogDialog = false }) {
+                    Text("关闭")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onClearLogs()
+                    showLogDialog = false
+                }) {
+                    Text("清空")
+                }
             }
+        )
+    }
+}
+
+@Composable
+private fun KeepAliveCheckRow(
+    ok: Boolean,
+    label: String,
+    actionText: String,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = (if (ok) "✅ " else "⚠️ ") + label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onAction) {
+            Text(actionText)
         }
     }
 }

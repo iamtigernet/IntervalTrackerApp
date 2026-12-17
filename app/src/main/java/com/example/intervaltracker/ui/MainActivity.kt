@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.intervaltracker.service.ReminderEngine
 import com.example.intervaltracker.ui.theme.IntervalTrackerTheme
 
 class MainActivity : ComponentActivity() {
@@ -69,6 +70,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ReminderEngine.restore(this, "打开界面")
     }
 
     private fun checkLocationPermission(): Boolean {
